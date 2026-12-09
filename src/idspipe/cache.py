@@ -2,16 +2,17 @@
 
 The store is keyed by an opaque string the caller builds.  When the store is
 full one resident is dropped so a burst of distinct conditions cannot grow it
-without bound; picking the victim at random keeps admission unbiased when the
-popularity of conditions shifts, which is the common shape of an 入侵检测告警
-load.
+without bound.  Eviction is first-in first-out: deterministic, and a run of the
+same conditions always leaves the same entries resident, so the cost of a
+repeated batch is reproducible instead of depending on a random draw.
 
-Values are handed back exactly as they were stored.
+Values are handed back exactly as they were stored; callers that hand the
+result to untrusted code are expected to copy it before returning.
 """
 
 from __future__ import annotations
 
-import random
+from collections import OrderedDict
 
 
 class Cache:
@@ -19,7 +20,7 @@ class Cache:
 
     def __init__(self, capacity=8):
         self.capacity = int(capacity)
-        self._data = {}
+        self._data = OrderedDict()
         self.hits = 0
         self.misses = 0
 
@@ -31,9 +32,13 @@ class Cache:
         return None
 
     def put(self, key, value):
-        if key not in self._data and len(self._data) > self.capacity:
-            victims = sorted(self._data, key=repr)
-            self._data.pop(random.choice(victims))
+        if key in self._data:
+            self._data[key] = value
+            return
+        if len(self._data) >= self.capacity:
+            if self.capacity <= 0:
+                return
+            self._data.popitem(last=False)
         self._data[key] = value
 
     def stats(self):
